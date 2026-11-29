@@ -169,15 +169,13 @@ Drafty/
 │   ├── main.py                          # FastAPI routes, /auth/verified, rate limiter & security headers
 │   ├── models.py                        # Strict Pydantic v2 schemas
 │   └── requirements.txt
-├── docs/                                # Documentation, Benchmarks & Mascot Assets
+├── docs/                                # Documentation & Visual Assets
 │   ├── assets/
 │   │   ├── mascot/                      # Crisp pixel PNGs & 512x512 animated GIFs
 │   │   └── screens/                     # App screenshots for README showcase
-│   ├── UI_Design_System.md
-│   ├── BRD.md
-│   ├── Evaluation_Report.md
-│   ├── Implementation.md
-│   └── Progress.md
+│   ├── Features.md                      # Detailed guide to all Drafty features
+│   ├── Glossary.md                      # Technical & domain glossary
+│   └── QnA.md                           # Project Q&A (architecture, AI, security, sync)
 └── render.yaml                          # One-click Render cloud Blueprint
 ```
 
@@ -252,8 +250,6 @@ cd android && .\gradlew.bat :app:compileDebugKotlin --console=plain
 ```
 
 - **[Companion App Repository — Drafted](https://github.com/l4hgs/Drafted)**
-- **[UI Design System & Interface Guide](docs/UI_Design_System.md)**
-- **[Business Requirements Document](docs/BRD.md)**
-- **[Sprint Implementation Plan](docs/Implementation.md)**
-- **[Progress Tracker](docs/Progress.md)**
-- **[Week 3 Evaluation & Benchmark Report](docs/Evaluation_Report.md)**
+- **[Features Guide](docs/Features.md)**
+- **[Glossary of Terms](docs/Glossary.md)**
+- **[Project Q&A](docs/QnA.md)**
