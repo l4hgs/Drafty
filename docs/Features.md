@@ -1,6 +1,6 @@
 # `{ Drafty }` — Features Guide
 
-**App Version:** `v2.0.1` (`versionCode = 3`)  
+**App Version:** `v2.0.2` (`versionCode = 4`)  
 **Platform:** Native Android 7.0+ (Kotlin + Jetpack Compose Material 3) + FastAPI + Supabase + OpenAI
 
 ---

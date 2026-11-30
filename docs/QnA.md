@@ -1,6 +1,6 @@
 # `{ Drafty }` — Questions & Answers (Q&A)
 
-**App Version:** `v2.0.1` (`versionCode = 3`)  
+**App Version:** `v2.0.2` (`versionCode = 4`)  
 **Repository:** [l4hgs/Drafty](https://github.com/l4hgs/Drafty) · **Companion App:** [l4hgs/Drafted](https://github.com/l4hgs/Drafted)  
 **Live Backend:** `https://drafty-vh1d.onrender.com/`
 
@@ -82,4 +82,4 @@ Currently, `OfflineQueueManager` flushes on startup and while the app process is
 Both apps share the same Supabase project and authentication (`Email + Password` and `Google OAuth`). Tapping **Schedule to Drafted** calls `POST /api/v1/containers/{id}/schedule-to-drafted`, which upserts the container into Drafted's `public.posts` table with a deterministic 12-digit ID, selected primary hook (`hook_preview`), canonical platforms, format type, caption + CTA + hashtags, and scheduled timestamp. Tapping **View in Drafted →** launches `com.example.drafted` directly.
 
 ### Does updating the Android app require a new APK release?
-Yes. Render only hosts the Python FastAPI backend (`backend/`). Changes in `android/` (UI, `DraftyViewModel`, recording checks) require rebuilding and publishing a new `.apk` on GitHub Releases (`Drafty-v2.0.1.apk`).
+Yes. Render only hosts the Python FastAPI backend (`backend/`). Changes in `android/` (UI, `DraftyViewModel`, recording checks) require rebuilding and publishing a new `.apk` on GitHub Releases (`Drafty-v2.0.2.apk`).
