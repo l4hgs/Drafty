@@ -5,9 +5,12 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -53,8 +56,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -84,6 +90,8 @@ import com.cs312.drafty.ui.theme.MutedGray
 import com.cs312.drafty.ui.theme.SoftWell
 import com.cs312.drafty.ui.theme.StatusGreen
 import com.cs312.drafty.ui.theme.SubtleDivider
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -110,28 +118,16 @@ fun OnboardingScreen(
 
     var email by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
-    var isSignUpMode by rememberSaveable { mutableStateOf(true) }
+    var isSignUpMode by rememberSaveable { mutableStateOf(false) }
     var brandName by rememberSaveable { mutableStateOf("") }
     var brandVoice by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var pendingVerifyEmail by rememberSaveable { mutableStateOf<String?>(null) }
     var checkingVerify by remember { mutableStateOf(false) }
     var resendingEmail by remember { mutableStateOf(false) }
-
-    // Smoothly advance to Page 5 (Voice Setup) once authenticated (via Google OAuth or email verification)
-    LaunchedEffect(authSession) {
-        val session = authSession ?: return@LaunchedEffect
-        if (pendingVerifyEmail != null) {
-            pendingVerifyEmail = null
-        }
-        if (brandName.isBlank()) {
-            brandName = session.displayName
-        }
-        if (pagerState.currentPage == 3) {
-            delay(180L)
-            pagerState.animateScrollToPage(4)
-        }
-    }
+    var showForgotPassword by remember { mutableStateOf(false) }
+    var sendingReset by remember { mutableStateOf(false) }
+    var transitionLabel by remember { mutableStateOf<String?>(null) }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -148,6 +144,50 @@ fun OnboardingScreen(
             onFinished()
         } else {
             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    // Auto-advance from the Welcome page (page 0) to the second page (page 1) after 3 seconds
+    LaunchedEffect(pagerState.currentPage) {
+        if (pagerState.currentPage == 0 && authSession == null) {
+            delay(3000L)
+            if (pagerState.currentPage == 0 && !pagerState.isScrollInProgress) {
+                pagerState.animateScrollToPage(
+                    page = 1,
+                    animationSpec = tween(durationMillis = 550),
+                )
+            }
+        }
+    }
+
+    // Smooth loading transition after auth: only brand-new sign-ups go to Page 5 (Voice Setup)
+    LaunchedEffect(authSession) {
+        val session = authSession ?: return@LaunchedEffect
+        if (pendingVerifyEmail != null) {
+            pendingVerifyEmail = null
+        }
+        if (brandName.isBlank()) {
+            brandName = session.displayName
+        }
+        if (pagerState.currentPage == 3) {
+            val shouldSetupVoice = isSignUpMode && session.isNewUser
+            transitionLabel = if (shouldSetupVoice) {
+                "Setting up your workspace…"
+            } else {
+                "Signing you in…"
+            }
+            if (shouldSetupVoice) {
+                delay(650L)
+                transitionLabel = null
+                pagerState.animateScrollToPage(4)
+            } else {
+                coroutineScope {
+                    val minWait = async { delay(650L) }
+                    vm.awaitInitialHomeSync()
+                    minWait.await()
+                }
+                finishWithMicPrompt()
+            }
         }
     }
 
@@ -260,6 +300,7 @@ fun OnboardingScreen(
                         isSignedIn = authSession != null,
                         signedInEmail = authSession?.email.orEmpty(),
                         busy = busy,
+                        onForgotPassword = { showForgotPassword = true },
                         onContinueWithGoogle = {
                             if (!vm.isSupabaseAuthConfigured) {
                                 toastState.show("Add Supabase keys to android/local.properties first.")
@@ -325,10 +366,14 @@ fun OnboardingScreen(
                     3 -> {
                         if (authSession != null) {
                             GlassButton(
-                                text = "Next: Set Up Voice",
+                                text = if (isSignUpMode) "Next: Set Up Voice" else "Continue",
                                 dark = true,
                                 onClick = {
-                                    scope.launch { pagerState.animateScrollToPage(4) }
+                                    if (isSignUpMode) {
+                                        scope.launch { pagerState.animateScrollToPage(4) }
+                                    } else {
+                                        finishWithMicPrompt()
+                                    }
                                 },
                                 modifier = ctaModifier,
                             )
@@ -363,10 +408,7 @@ fun OnboardingScreen(
                                     } else {
                                         vm.signInWithEmail(email, password) { res ->
                                             busy = false
-                                            res.onSuccess {
-                                                toastState.show("Welcome back!")
-                                                finishWithMicPrompt()
-                                            }.onFailure { err ->
+                                            res.onFailure { err ->
                                                 toastState.show(err.message ?: "Couldn't sign in.")
                                             }
                                         }
@@ -456,6 +498,59 @@ fun OnboardingScreen(
                 },
                 onDismiss = { pendingVerifyEmail = null },
             )
+        }
+
+        if (showForgotPassword) {
+            ForgotPasswordDialog(
+                initialEmail = email,
+                sending = sendingReset,
+                onSend = { targetEmail ->
+                    sendingReset = true
+                    vm.sendPasswordReset(targetEmail) { res ->
+                        sendingReset = false
+                        res.onSuccess {
+                            showForgotPassword = false
+                            toastState.show("Password reset link sent to $targetEmail")
+                        }.onFailure { err ->
+                            toastState.show(err.message ?: "Couldn't send reset link.")
+                        }
+                    }
+                },
+                onDismiss = { if (!sendingReset) showForgotPassword = false },
+            )
+        }
+
+        AnimatedVisibility(
+            visible = transitionLabel != null,
+            enter = fadeIn(tween(240)),
+            exit = fadeOut(tween(220)),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(AppBackground),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier.padding(32.dp),
+                ) {
+                    DraftyMascot(state = MascotState.THINKING, modifier = Modifier.size(96.dp))
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        strokeWidth = 2.2.dp,
+                        color = InkBlack,
+                    )
+                    Text(
+                        text = transitionLabel.orEmpty(),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = InkBlack,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
         }
 
         GlassToastHost(
@@ -754,6 +849,7 @@ private fun OnboardingAccountPage(
     isSignedIn: Boolean,
     signedInEmail: String,
     busy: Boolean,
+    onForgotPassword: () -> Unit,
     onContinueWithGoogle: () -> Unit,
     isLandscape: Boolean,
 ) {
@@ -815,7 +911,7 @@ private fun OnboardingAccountPage(
                 }
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    // Segmented Create Account / Sign In toggle
+                    // Segmented Sign In / Create Account toggle
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -823,7 +919,7 @@ private fun OnboardingAccountPage(
                             .background(SoftWell)
                             .padding(4.dp),
                     ) {
-                        listOf(true to "Create Account", false to "Sign In").forEach { (signUp, label) ->
+                        listOf(false to "Sign In", true to "Create Account").forEach { (signUp, label) ->
                             val active = isSignUpMode == signUp
                             Surface(
                                 onClick = { onToggleMode(signUp) },
@@ -846,6 +942,7 @@ private fun OnboardingAccountPage(
                         text = "Continue with Google",
                         dark = false,
                         enabled = !busy,
+                        leadingIcon = { GoogleLogoIcon(Modifier.size(18.dp)) },
                         onClick = onContinueWithGoogle,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -897,9 +994,145 @@ private fun OnboardingAccountPage(
                         modifier = Modifier.fillMaxWidth(),
                         colors = softFieldColors(),
                     )
+                    if (!isSignUpMode) {
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                            Text(
+                                text = "Forgot password?",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = InkBlack,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable(enabled = !busy) { onForgotPassword() }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ForgotPasswordDialog(
+    initialEmail: String,
+    sending: Boolean,
+    onSend: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var resetEmail by remember(initialEmail) { mutableStateOf(initialEmail) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = CardShape,
+        containerColor = CardSurface,
+        title = {
+            Text(
+                text = "Reset password",
+                style = MaterialTheme.typography.titleLarge,
+                color = InkBlack,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Enter your account email and we'll send you a password reset link.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MutedGray,
+                )
+                OutlinedTextField(
+                    value = resetEmail,
+                    onValueChange = { resetEmail = it },
+                    label = { Text("Email address") },
+                    placeholder = { Text("creator@drafty.app") },
+                    singleLine = true,
+                    shape = InnerTileShape,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = softFieldColors(),
+                )
+            }
+        },
+        confirmButton = {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                GlassButton(
+                    text = "Cancel",
+                    onClick = onDismiss,
+                    dark = false,
+                    enabled = !sending,
+                    minHeight = 42.dp,
+                    modifier = Modifier.weight(1f),
+                )
+                GlassButton(
+                    text = if (sending) "Sending…" else "Send Link",
+                    onClick = { onSend(resetEmail.trim()) },
+                    dark = true,
+                    enabled = !sending && resetEmail.isNotBlank(),
+                    minHeight = 42.dp,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        },
+    )
+}
+
+@Composable
+private fun GoogleLogoIcon(modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val strokeWidth = size.minDimension * 0.21f
+        val inset = strokeWidth / 2f
+        val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
+        val topLeft = Offset(inset, inset)
+        // Red top-left arc
+        drawArc(
+            color = Color(0xFFEA4335),
+            startAngle = -145f,
+            sweepAngle = 100f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = strokeWidth, cap = StrokeCap.Butt),
+        )
+        // Yellow left arc
+        drawArc(
+            color = Color(0xFFFBBC05),
+            startAngle = 145f,
+            sweepAngle = 70f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = strokeWidth, cap = StrokeCap.Butt),
+        )
+        // Green bottom arc
+        drawArc(
+            color = Color(0xFF34A853),
+            startAngle = 40f,
+            sweepAngle = 105f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = strokeWidth, cap = StrokeCap.Butt),
+        )
+        // Blue right-bottom arc
+        drawArc(
+            color = Color(0xFF4285F4),
+            startAngle = -5f,
+            sweepAngle = 50f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = strokeWidth, cap = StrokeCap.Butt),
+        )
+        // Blue horizontal crossbar
+        val cy = size.height / 2f
+        drawLine(
+            color = Color(0xFF4285F4),
+            start = Offset(size.width * 0.50f, cy),
+            end = Offset(size.width - inset, cy),
+            strokeWidth = strokeWidth,
+            cap = StrokeCap.Butt,
+        )
     }
 }
 

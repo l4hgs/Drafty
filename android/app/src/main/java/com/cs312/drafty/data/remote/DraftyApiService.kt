@@ -54,6 +54,11 @@ interface DraftyApiService {
         @Body request: RegenerateHooksRequest,
     ): RegenerateHooksResponse
 
+    @GET("api/v1/users/profile")
+    suspend fun getUserProfile(
+        @Query("user_id") userId: String,
+    ): UserProfileResponse
+
     @POST("api/v1/users/profile")
     suspend fun upsertUserProfile(
         @Body request: UserProfileRequest,

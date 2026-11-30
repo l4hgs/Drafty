@@ -8,12 +8,16 @@ import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -501,28 +505,45 @@ fun HomeScreen(vm: DraftyViewModel, onOpenContainer: (String) -> Unit) {
                 .padding(bottom = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            var lastPrompt by remember { mutableStateOf("") }
             if (!seededPrompt.isNullOrBlank()) {
-                val chipShape = RoundedCornerShape(50)
+                lastPrompt = seededPrompt.orEmpty()
+            }
+            AnimatedVisibility(
+                visible = !seededPrompt.isNullOrBlank(),
+                enter = fadeIn(tween(240, easing = FastOutSlowInEasing)) +
+                    scaleIn(initialScale = 0.94f, animationSpec = tween(240, easing = FastOutSlowInEasing)) +
+                    expandVertically(
+                        expandFrom = Alignment.Bottom,
+                        animationSpec = tween(260, easing = FastOutSlowInEasing),
+                    ),
+                exit = fadeOut(tween(220, easing = FastOutSlowInEasing)) +
+                    scaleOut(targetScale = 0.94f, animationSpec = tween(220, easing = FastOutSlowInEasing)) +
+                    shrinkVertically(
+                        shrinkTowards = Alignment.Bottom,
+                        animationSpec = tween(260, easing = FastOutSlowInEasing),
+                    ),
+            ) {
+                val chipShape = RoundedCornerShape(20.dp)
                 Surface(
                     shape = chipShape,
                     color = Color(0xD9FFFFFF),
                     border = BorderStroke(1.dp, Color.White),
                     modifier = Modifier
-                        .padding(bottom = 10.dp, start = 28.dp, end = 28.dp)
+                        .padding(bottom = 10.dp, start = 24.dp, end = 24.dp)
+                        .widthIn(max = 360.dp)
                         .alpha(chromeAlpha)
                         .shadow(4.dp, chipShape, ambientColor = ShadowAmbient, spotColor = Color(0x14000000)),
                 ) {
                     Row(
-                        modifier = Modifier.padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                        modifier = Modifier.padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = "Prompt: $seededPrompt",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+                            text = "Prompt: $lastPrompt",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
                             color = InkBlack,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
                         Surface(

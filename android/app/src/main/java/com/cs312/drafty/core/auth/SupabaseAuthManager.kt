@@ -20,6 +20,9 @@ import org.json.JSONObject
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.security.KeyStore
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -36,6 +39,7 @@ data class AuthSession(
     val accessToken: String,
     val refreshToken: String,
     val expiresAtEpochSec: Long,
+    val isNewUser: Boolean = false,
 ) {
     val isExpired: Boolean
         get() = expiresAtEpochSec > 0L && (System.currentTimeMillis() / 1000L) >= (expiresAtEpochSec - 30L)
@@ -60,6 +64,7 @@ class SupabaseAuthManager(context: Context) {
 
     init {
         activeAccessToken = _session.value?.accessToken
+        refreshCallback = ::refreshTokenBlocking
     }
 
     val isConfigured: Boolean
@@ -119,7 +124,7 @@ class SupabaseAuthManager(context: Context) {
                 .addHeader("Content-Type", "application/json")
                 .post(body.toRequestBody(jsonType))
                 .build()
-            executeAuthRequest(req, requestedEmail = email.trim())
+            executeAuthRequest(req, requestedEmail = email.trim(), isSignUp = true)
         } catch (e: Exception) {
             Log.e(TAG, "signUpWithEmail failed", e)
             Result.failure(RuntimeException("Couldn't create your account right now. Please try again."))
@@ -153,12 +158,52 @@ class SupabaseAuthManager(context: Context) {
         }
     }
 
+    suspend fun sendPasswordResetEmail(email: String): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!isConfigured) return@withContext Result.failure(IllegalStateException(NOT_CONFIGURED_MSG))
+        val trimmed = email.trim()
+        if (trimmed.isBlank()) return@withContext Result.failure(IllegalArgumentException("Enter your email address first."))
+        try {
+            val body = JSONObject().apply { put("email", trimmed) }.toString()
+            val req = Request.Builder()
+                .url("${BuildConfig.SUPABASE_URL}/auth/v1/recover")
+                .addHeader("apikey", BuildConfig.SUPABASE_ANON_KEY)
+                .addHeader("Content-Type", "application/json")
+                .post(body.toRequestBody(jsonType))
+                .build()
+            http.newCall(req).execute().use { resp ->
+                if (resp.isSuccessful) {
+                    Result.success(Unit)
+                } else {
+                    Result.failure(RuntimeException("Couldn't send reset email. Check the address and try again."))
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "sendPasswordResetEmail failed", e)
+            Result.failure(RuntimeException("Couldn't send reset email right now."))
+        }
+    }
+
+    private val refreshLock = Any()
+
     suspend fun refreshSessionIfNeeded(): Result<AuthSession?> = withContext(Dispatchers.IO) {
         val current = _session.value ?: return@withContext Result.success(null)
         if (!current.isExpired || current.refreshToken.isBlank() || !isConfigured) {
             return@withContext Result.success(current)
         }
-        try {
+        refreshTokenInternal(force = false)
+    }
+
+    fun refreshTokenBlocking(force: Boolean = false): String? {
+        val res = refreshTokenInternal(force = force)
+        return res.getOrNull()?.accessToken ?: _session.value?.accessToken
+    }
+
+    private fun refreshTokenInternal(force: Boolean): Result<AuthSession?> = synchronized(refreshLock) {
+        val current = _session.value ?: return Result.success(null)
+        if ((!force && !current.isExpired) || current.refreshToken.isBlank() || !isConfigured) {
+            return Result.success(current)
+        }
+        return try {
             val body = JSONObject().apply { put("refresh_token", current.refreshToken) }.toString()
             val req = Request.Builder()
                 .url("${BuildConfig.SUPABASE_URL}/auth/v1/token?grant_type=refresh_token")
@@ -212,6 +257,10 @@ class SupabaseAuthManager(context: Context) {
                     .ifBlank { meta?.optString("name").orEmpty() }
                     .ifBlank { email.substringBefore("@") }
 
+                val isNewGoogleUser = isRecentlyCreatedUser(
+                    createdAt = userObj.optString("created_at"),
+                    lastSignInAt = userObj.optString("last_sign_in_at"),
+                )
                 val session = AuthSession(
                     userId = userId,
                     email = email,
@@ -219,6 +268,7 @@ class SupabaseAuthManager(context: Context) {
                     accessToken = accessToken,
                     refreshToken = refreshToken,
                     expiresAtEpochSec = (System.currentTimeMillis() / 1000L) + expiresIn,
+                    isNewUser = isNewGoogleUser,
                 )
                 saveSession(session)
                 Result.success(session)
@@ -252,7 +302,11 @@ class SupabaseAuthManager(context: Context) {
         }
     }
 
-    private fun executeAuthRequest(req: Request, requestedEmail: String = ""): Result<AuthSession> {
+    private fun executeAuthRequest(
+        req: Request,
+        requestedEmail: String = "",
+        isSignUp: Boolean = false,
+    ): Result<AuthSession> {
         http.newCall(req).execute().use { resp ->
             val raw = resp.body?.string().orEmpty()
             val obj = runCatching { JSONObject(raw) }.getOrNull()
@@ -270,6 +324,14 @@ class SupabaseAuthManager(context: Context) {
             val refreshToken = obj.optString("refresh_token")
             val expiresIn = obj.optLong("expires_in", 3600L)
             val userObj = obj.optJSONObject("user") ?: obj.takeIf { it.has("id") && it.has("email") }
+            if (isSignUp && userObj != null) {
+                val identities = userObj.optJSONArray("identities")
+                if (identities != null && identities.length() == 0) {
+                    return Result.failure(
+                        RuntimeException("An account with this email already exists. Please sign in instead."),
+                    )
+                }
+            }
             if (accessToken.isBlank() || userObj == null) {
                 val pendingEmail = userObj?.optString("email").orEmpty().ifBlank { requestedEmail }
                 return Result.failure(EmailConfirmationRequiredException(pendingEmail))
@@ -288,11 +350,27 @@ class SupabaseAuthManager(context: Context) {
                 accessToken = accessToken,
                 refreshToken = refreshToken,
                 expiresAtEpochSec = (System.currentTimeMillis() / 1000L) + expiresIn,
+                isNewUser = isSignUp,
             )
             saveSession(session)
             return Result.success(session)
         }
     }
+
+    private fun isRecentlyCreatedUser(createdAt: String, lastSignInAt: String): Boolean {
+        if (createdAt.isBlank()) return false
+        if (lastSignInAt.isBlank()) return true
+        val createdMs = parseIsoSeconds(createdAt) ?: return false
+        val lastSignInMs = parseIsoSeconds(lastSignInAt) ?: return false
+        return kotlin.math.abs(lastSignInMs - createdMs) <= 90_000L
+    }
+
+    private fun parseIsoSeconds(iso: String): Long? = runCatching {
+        val clean = iso.trim().take(19)
+        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }.parse(clean)?.time
+    }.getOrNull()
 
     private fun getOrCreateKeystoreKey(): SecretKey {
         val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
@@ -404,5 +482,11 @@ class SupabaseAuthManager(context: Context) {
 
         @Volatile
         var activeAccessToken: String? = null
+
+        @Volatile
+        var refreshCallback: ((Boolean) -> String?)? = null
+
+        fun refreshTokenIfNeeded(force: Boolean = false): String? =
+            refreshCallback?.invoke(force) ?: activeAccessToken
     }
 }

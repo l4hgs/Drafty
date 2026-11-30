@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 import time
 from datetime import datetime
-from functools import lru_cache
 from uuid import UUID, uuid4
 
 from supabase import Client, create_client
@@ -43,15 +43,27 @@ class DatabaseError(Exception):
     pass
 
 
-@lru_cache(maxsize=1)
+_THREAD_LOCAL = threading.local()
+_CONFIG_WARNED = False
+
+
 def get_client() -> Client | None:
-    """Return the Supabase client, or None (with a warning) if not configured."""
+    """Return a thread-local Supabase client so concurrent asyncio.to_thread calls never share an httpx pool."""
+    global _CONFIG_WARNED
     url, key = settings.SUPABASE_URL, settings.SUPABASE_KEY
     missing = [n for n, v in (("SUPABASE_URL", url), ("SUPABASE_KEY", key)) if not v]
     if missing:
-        logger.warning("Missing env var(s): %s. Set them in backend/.env.", ", ".join(missing))
+        if not _CONFIG_WARNED:
+            logger.warning("Missing env var(s): %s. Set them in backend/.env.", ", ".join(missing))
+            _CONFIG_WARNED = True
         return None
-    return create_client(url, key)
+    cached_key = (url, key)
+    client = getattr(_THREAD_LOCAL, "client", None)
+    if client is None or getattr(_THREAD_LOCAL, "config_key", None) != cached_key:
+        client = create_client(url, key)
+        _THREAD_LOCAL.client = client
+        _THREAD_LOCAL.config_key = cached_key
+    return client
 
 
 def _db() -> Client:
@@ -109,6 +121,27 @@ def _upsert_user_profile(req: UserProfileRequest) -> dict:
         "email": row.get("email") or email,
         "brand_name": row.get("brand_name") or brand_name,
         "brand_voice_prompt": row.get("brand_voice_prompt") if row.get("brand_voice_prompt") is not None else brand_voice,
+    }
+
+
+def _get_user_profile(user_id: str) -> dict | None:
+    res = (
+        _db()
+        .table("user_profiles")
+        .select("id, email, brand_name, brand_voice_prompt")
+        .eq("id", user_id)
+        .limit(1)
+        .execute()
+    )
+    if not res.data:
+        return None
+    row = res.data[0]
+    _KNOWN_PROFILE_IDS.add(user_id)
+    return {
+        "id": str(row.get("id") or user_id),
+        "email": (row.get("email") or "").strip(),
+        "brand_name": (row.get("brand_name") or "").strip(),
+        "brand_voice_prompt": (row.get("brand_voice_prompt") or "").strip(),
     }
 
 
@@ -504,6 +537,10 @@ async def delete_content_container(
 
 async def upsert_user_profile(req: UserProfileRequest) -> dict:
     return await _run(_upsert_user_profile, req)
+
+
+async def get_user_profile(user_id: str) -> dict | None:
+    return await _run(_get_user_profile, user_id)
 
 
 async def get_brand_voice(user_id: str) -> str | None:

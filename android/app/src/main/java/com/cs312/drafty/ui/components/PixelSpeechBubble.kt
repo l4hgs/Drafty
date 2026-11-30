@@ -3,9 +3,12 @@ package com.cs312.drafty.ui.components
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -13,6 +16,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -35,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -105,9 +110,20 @@ fun PixelSpeechBubble(
         bottomEnd = if (tailOnRight) 4.dp else 18.dp,
     )
 
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.92f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "bubblePressScale",
+    )
+
     val clickMod = if (onClick != null) {
         Modifier.clickable(
-            interactionSource = remember { MutableInteractionSource() },
+            interactionSource = interactionSource,
             indication = null,
             onClick = onClick,
         )
@@ -117,6 +133,10 @@ fun PixelSpeechBubble(
 
     Surface(
         modifier = modifier
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
             .then(clickMod)
             .widthIn(min = 124.dp, max = 196.dp)
             .shadow(
@@ -249,11 +269,11 @@ fun AmbientIdeaBubblesLayer(
             }
         }
 
-        // Lower-left ambient bubble (below greeting & quick-resume pill, clear of bottom navbar)
+        // Lower-left ambient bubble (positioned cleanly above the selected prompt pill & bottom navbar)
         if (maxBubbles >= 3) {
             Box(
                 modifier = Modifier
-                    .align(BiasAlignment(-0.82f, 0.34f))
+                    .align(BiasAlignment(-0.82f, 0.20f))
                     .offset(y = floatC.dp)
                     .alpha(0.66f),
             ) {

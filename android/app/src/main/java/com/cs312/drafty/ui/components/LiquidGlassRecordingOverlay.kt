@@ -667,7 +667,7 @@ private fun LiquidRecordingContent(
             ) {
                 PixelLockIcon(tint = InkBlack, size = 12.dp)
                 Text(
-                    text = "Locked · Tap Stop & Draft below when done",
+                    text = "Locked",
                     style = MaterialTheme.typography.labelMedium,
                     color = InkBlack,
                 )

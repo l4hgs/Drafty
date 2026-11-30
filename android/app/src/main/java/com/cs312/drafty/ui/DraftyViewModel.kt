@@ -25,6 +25,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -90,10 +91,10 @@ class DraftyViewModel(app: Application) : AndroidViewModel(app) {
             userId = authManager.session.value?.userId
                 ?: prefs.getString("user_id", null)
                 ?: UUID.randomUUID().toString().also { prefs.edit().putString("user_id", it).apply() },
-            email = authManager.session.value?.email?.ifBlank { null }
-                ?: prefs.getString("user_email", "") ?: "",
-            brandName = authManager.session.value?.displayName?.ifBlank { null }
-                ?: prefs.getString("brand_name", "") ?: "",
+            email = prefs.getString("user_email", null)?.ifBlank { null }
+                ?: authManager.session.value?.email ?: "",
+            brandName = prefs.getString("brand_name", null)?.ifBlank { null }
+                ?: authManager.session.value?.displayName ?: "",
             brandVoicePrompt = prefs.getString("brand_voice_prompt", "") ?: "",
         ),
     )
@@ -104,6 +105,7 @@ class DraftyViewModel(app: Application) : AndroidViewModel(app) {
     init {
         viewModelScope.launch {
             authManager.refreshSessionIfNeeded()
+            authManager.session.value?.let { syncUserProfileFromCloud(it) }
         }
         // Silent Render warm-up ping on app launch so the backend is awake before the user records.
         viewModelScope.launch(Dispatchers.IO) {
@@ -146,16 +148,17 @@ class DraftyViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun sendPasswordReset(email: String, onComplete: (Result<Unit>) -> Unit) {
+        viewModelScope.launch {
+            onComplete(authManager.sendPasswordResetEmail(email))
+        }
+    }
+
     fun handleOAuthCallback(uri: Uri, onComplete: (Result<AuthSession>) -> Unit = {}) {
         viewModelScope.launch {
             val res = authManager.handleOAuthCallback(uri)
             res.onSuccess { session ->
                 applyAuthSession(session)
-                saveUserProfile(
-                    email = session.email,
-                    brandName = session.displayName.ifBlank { session.email.substringBefore("@") },
-                    brandVoicePrompt = _userProfile.value.brandVoicePrompt,
-                ) {}
             }
             onComplete(res)
         }
@@ -201,11 +204,47 @@ class DraftyViewModel(app: Application) : AndroidViewModel(app) {
             brandName = resolvedName,
             brandVoicePrompt = resolvedVoice,
         )
+        if (brandNameOverride.isBlank() && brandVoiceOverride.isBlank()) {
+            syncUserProfileFromCloud(session)
+        }
         syncContainersFromCloud(session.userId)
     }
 
+    private var profileSyncJob: Job? = null
+    private var containersSyncJob: Job? = null
+
+    private fun syncUserProfileFromCloud(session: AuthSession) {
+        profileSyncJob?.cancel()
+        profileSyncJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val remote = api.getUserProfile(session.userId)
+                val resolvedName = remote.brandName.ifBlank { _userProfile.value.brandName }
+                    .ifBlank { session.displayName }
+                    .ifBlank { session.email.substringBefore("@") }
+                val resolvedVoice = remote.brandVoicePrompt.ifBlank { _userProfile.value.brandVoicePrompt }
+                prefs.edit()
+                    .putString("user_id", session.userId)
+                    .putString("user_email", remote.email.ifBlank { session.email })
+                    .putString("brand_name", resolvedName)
+                    .putString("brand_voice_prompt", resolvedVoice)
+                    .apply()
+                _userProfile.value = UserProfileState(
+                    userId = session.userId,
+                    email = remote.email.ifBlank { session.email },
+                    brandName = resolvedName,
+                    brandVoicePrompt = resolvedVoice,
+                )
+            } catch (e: HttpException) {
+                Log.w(TAG, "Cloud profile sync failed (${e.code()})", e)
+            } catch (e: Exception) {
+                Log.w(TAG, "Cloud profile sync skipped/failed", e)
+            }
+        }
+    }
+
     private fun syncContainersFromCloud(uid: String) {
-        viewModelScope.launch(Dispatchers.IO) {
+        containersSyncJob?.cancel()
+        containersSyncJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 val remote = api.listContainers(uid)
                 remote.forEach { idea ->
@@ -215,6 +254,15 @@ class DraftyViewModel(app: Application) : AndroidViewModel(app) {
                 Log.w(TAG, "Cloud container sync skipped/failed", e)
             }
         }
+    }
+
+    /** Waits briefly for profile + recent ideas sync so Home renders fully populated on frame 1. */
+    suspend fun awaitInitialHomeSync(timeoutMs: Long = 3_500L) {
+        withTimeoutOrNull(timeoutMs) {
+            profileSyncJob?.join()
+            containersSyncJob?.join()
+        }
+        delay(60L)
     }
 
     val hasCompletedOnboarding: Boolean
@@ -256,7 +304,7 @@ class DraftyViewModel(app: Application) : AndroidViewModel(app) {
     val networkLabel: StateFlow<String> = offlineQueue.networkLabel
 
     val pendingNotes: StateFlow<List<PendingVoiceNoteEntity>> = dao.getPendingVoiceNotes()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val recentIdeas: StateFlow<List<IdeaCard>> = dao.getRecentContainers()
         .map { list ->
@@ -265,7 +313,7 @@ class DraftyViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private var currentFile: File? = null
     private var recordingStartedAt = 0L

@@ -184,6 +184,32 @@ async def auth_verified_page() -> HTMLResponse:
     return HTMLResponse(content=html)
 
 
+@app.get(
+    "/api/v1/users/profile",
+    response_model=UserProfileResponse,
+    responses={code: {"model": ErrorResponse} for code in (401, 404, 422, 502)},
+)
+async def get_profile(
+    user_id: str | None = Query(default=None),
+    auth_user_id: str | None = Depends(get_authenticated_user_id),
+) -> UserProfileResponse:
+    raw_uid = auth_user_id or user_id
+    if not raw_uid:
+        raise api_error(422, "INVALID_USER_ID", "user_id is required.")
+    try:
+        uid = str(UUID(raw_uid))
+    except ValueError:
+        raise api_error(422, "INVALID_USER_ID", "user_id must be a UUID.")
+    try:
+        profile = await db_service.get_user_profile(uid)
+    except db_service.DatabaseError:
+        logger.exception("get_user_profile failed")
+        raise api_error(502, "DB_FAILED", "Could not fetch user profile.")
+    if profile is None:
+        raise api_error(404, "PROFILE_NOT_FOUND", "User profile not found.")
+    return UserProfileResponse(**profile)
+
+
 @app.post(
     "/api/v1/users/profile",
     response_model=UserProfileResponse,

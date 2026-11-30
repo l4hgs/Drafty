@@ -48,7 +48,7 @@ object NetworkClient {
     }
 
     private val authInterceptor = Interceptor { chain ->
-        val token = SupabaseAuthManager.activeAccessToken
+        val token = SupabaseAuthManager.refreshTokenIfNeeded(force = false)
         val req = if (!token.isNullOrBlank()) {
             chain.request().newBuilder()
                 .header("Authorization", "Bearer $token")
@@ -56,7 +56,18 @@ object NetworkClient {
         } else {
             chain.request()
         }
-        chain.proceed(req)
+        val resp = chain.proceed(req)
+        if (resp.code == 401 && !token.isNullOrBlank()) {
+            val refreshed = SupabaseAuthManager.refreshTokenIfNeeded(force = true)
+            if (!refreshed.isNullOrBlank() && refreshed != token) {
+                resp.close()
+                val retryReq = chain.request().newBuilder()
+                    .header("Authorization", "Bearer $refreshed")
+                    .build()
+                return@Interceptor chain.proceed(retryReq)
+            }
+        }
+        resp
     }
 
     private val okHttp: OkHttpClient by lazy {
@@ -123,6 +134,7 @@ object NetworkClient {
             "DB_FAILED" -> "Couldn't save your draft right now. Please try again shortly."
             "CONTAINER_NOT_FOUND" -> "That idea could no longer be found."
             else -> when (e.code()) {
+                401 -> "Your session expired. Please sign out and sign in again."
                 404 -> "We couldn't find that item."
                 413 -> "That recording is a bit too long. Please try a shorter note."
                 422 -> "We couldn't process that recording. Try speaking a bit closer to your mic."
