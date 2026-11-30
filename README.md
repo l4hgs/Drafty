@@ -56,10 +56,10 @@ Drafty is a custom `24×24` 1-bit monochrome pixel companion rendered with neare
 
 <div align="center">
 
-| Home & Hold-to-Talk Dock | Listening & RGB Edge Wave | Idea Container (`Script` · `Creatives` · `Schedule`) |
-| :---: | :---: | :---: |
-| <img src="docs/assets/screens/01_home.jpg" alt="Home Screen" width="220" /> | <img src="docs/assets/screens/02_listening.jpg" alt="Listening Screen" width="220" /> | <img src="docs/assets/screens/03_idea_container.jpg" alt="Idea Container" width="220" /> |
-| **Scheduled to Drafted!** | **Synced in Drafted Calendar** | **Offline Queue (Room Auto-Sync)** |
+|                                       Home & Hold-to-Talk Dock                                        |                                     Listening & RGB Edge Wave                                     |                     Idea Container (`Script` · `Creatives` · `Schedule`)                     |
+| :---------------------------------------------------------------------------------------------------: | :-----------------------------------------------------------------------------------------------: | :------------------------------------------------------------------------------------------: |
+|              <img src="docs/assets/screens/01_home.jpg" alt="Home Screen" width="220" />              |       <img src="docs/assets/screens/02_listening.jpg" alt="Listening Screen" width="220" />       |   <img src="docs/assets/screens/03_idea_container.jpg" alt="Idea Container" width="220" />   |
+|                                       **Scheduled to Drafted!**                                       |                                  **Synced in Drafted Calendar**                                   |                              **Offline Queue (Room Auto-Sync)**                              |
 | <img src="docs/assets/screens/04_scheduled_modal.jpg" alt="Scheduled to Drafted Modal" width="220" /> | <img src="docs/assets/screens/05_drafted_calendar.png" alt="Drafted Calendar Sync" width="220" /> | <img src="docs/assets/screens/06_offline_queue.png" alt="Offline Queue Sheet" width="220" /> |
 
 </div>
@@ -131,7 +131,7 @@ flowchart LR
 | :--------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **Mobile App (`android/`)**  | Kotlin, Jetpack Compose (Material 3), Foundation `HorizontalPager`, Navigation Compose, ViewModel + StateFlow, Room (KSP), Retrofit 2 + OkHttp 3, Moshi (KSP), AndroidKeyStore AES-GCM, `MediaRecorder` (AAC `.m4a`), `ConnectivityManager` |
 | **Backend API (`backend/`)** | Python 3.12, FastAPI, Uvicorn, Pydantic v2 (`extra="forbid"`), `python-multipart`, `python-dotenv`                                                                                                                                          |
-| **AI & Safety Pipeline**     | OpenAI `gpt-4o-mini-transcribe` (`whisper-1` fallback), OpenAI Moderation (`omni-moderation-latest`), OpenAI `gpt-4o-mini` Structured Outputs                                                                                             |
+| **AI & Safety Pipeline**     | OpenAI `gpt-4o-mini-transcribe` (`whisper-1` fallback), OpenAI Moderation (`omni-moderation-latest`), OpenAI `gpt-4o-mini` Structured Outputs                                                                                               |
 | **Database, Auth & Storage** | Shared Supabase Project (`auth.users`, `user_profiles`, `voice_drafts`, `content_containers`, Drafted `posts` / `subtasks` / `radar_events` / `checklist_presets` / `milestone_stickers`) + Supabase Storage (`voice-drafts`)               |
 | **Companion App**            | [{ Drafted }](https://github.com/l4hgs/Drafted) (Flutter + Riverpod + `supabase_flutter`)                                                                                                                                                   |
 | **Deployment**               | `render.yaml` Blueprint + `backend/Dockerfile` + Gradle `local.properties` / `-PDRAFTY_API_URL` build injection                                                                                                                             |
@@ -235,7 +235,7 @@ cd android
    cd android
    .\gradlew.bat :app:assembleDebug -PDRAFTY_API_URL=https://drafty-vh1d.onrender.com/
    ```
-3. Upload the APK to a [GitHub Release](https://github.com/l4hgs/Drafty/releases/new) so Android users can download it directly.
+3. Upload the APK to a [GitHub Release](https://github.com/l4hgs/Drafty/releases/new) so Android users can download it directly!
 
 ---
 
